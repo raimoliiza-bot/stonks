@@ -899,6 +899,14 @@ function PF_tehRead_() {
   PF__teh = viimane >= 2 ? sh.getRange(2, 1, viimane - 1, PF_TEHING_PAIS.length).getValues() : [];
   return PF__teh;
 }
+/** Kuupäev lahtrist: Date jääb samaks; tekst 2020-02-03, 03.02.2020 või 03/02/2020 (päev enne kuud) → Date. */
+function PF_kpLoe_(v) {
+  if (v instanceof Date) return v;
+  var t = String(v || '').trim(), m;
+  if ((m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return new Date(+m[1], +m[2] - 1, +m[3], 12);
+  if ((m = t.match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})/))) return new Date(+m[3], +m[2] - 1, +m[1], 12);
+  return v;
+}
 function PF_loeTehingud_(portfell) {
   var v = PF_tehRead_(), out = [];
   if (!v.length) return [];
@@ -908,7 +916,7 @@ function PF_loeTehingud_(portfell) {
     if (portfell && String(r[1]).trim() !== portfell) continue;
     var kurss = PF_num_(r[7]);
     out.push({
-      kuupaev: r[0], portfell: String(r[1]).trim(), tyyp: String(r[2]).trim(), ticker: String(r[3]).trim(),
+      kuupaev: PF_kpLoe_(r[0]), portfell: String(r[1]).trim(), tyyp: String(r[2]).trim(), ticker: String(r[3]).trim(),
       kogus: PF_num_(r[4]) || 0, hind: PF_num_(r[5]) || 0,
       valuuta: String(r[6]).trim().toUpperCase() || 'EUR',
       kurss: kurss > 0 ? kurss : 1, tasu: PF_num_(r[8]) || 0, summa: PF_num_(r[9]) || 0
@@ -3110,7 +3118,7 @@ function PF_statistika_(soov) {
     });
     out.myygid.forEach(function (mm) {
       var d = paev(mm.d), z = T(mm.t);
-      A(d.slice(0, 4)).real += mm.kasum; z.real += mm.kasum; if (!mm.maha) z.myyke++;
+      A(d.slice(0, 4)).real += mm.kasum; z.real += mm.kasum; if (!mm.maha) { z.mp = z.mp || {}; if (!z.mp[d + konto]) { z.mp[d + konto] = 1; z.myyke++; } }
       myygid.push({ d: d, t: mm.t, konto: konto, kasum: mm.kasum, kulu: mm.kulu, paevi: mm.paevi, maha: !!mm.maha });
     });
     for (var tk in s.pos) { var p = s.pos[tk]; if (!tick[tk]) continue; if (p.kogus > 1e-9) tick[tk].hoitud += p.kogus; else tick[tk].suletud[konto] = 1; }
@@ -3119,9 +3127,21 @@ function PF_statistika_(soov) {
   var koond = {};
   myygid.forEach(function (m) { var k = m.d + '|' + m.t + '|' + m.konto; var x = koond[k] = koond[k] || { d: m.d, t: m.t, konto: m.konto, kasum: 0, kulu: 0, pw: 0, pq: 0, maha: m.maha }; x.kasum += m.kasum; x.kulu += m.kulu; if (m.paevi != null) { x.pw += m.paevi * m.kulu; x.pq += m.kulu; } });
   var mk = Object.keys(koond).map(function (k) { var x = koond[k]; return { d: x.d, t: x.t, kuva: nimi(x.t).kuva, konto: x.konto, kasum: r2(x.kasum), pr: x.kulu > 0 ? x.kasum / x.kulu : null, paevi: x.pq > 0 ? Math.round(x.pw / x.pq) : null, maha: x.maha }; });
-  var parimad = mk.filter(function (x) { return !x.maha; }).sort(function (a, b) { return b.kasum - a.kasum; });
-  var halvimad = mk.slice().sort(function (a, b) { return a.kasum - b.kasum; });
-  var protsent = mk.filter(function (x) { return !x.maha && x.pr != null && x.kasum / x.pr > 300; }).sort(function (a, b) { return b.pr - a.pr; });
+  // edetabelid ettevõtte kaupa: kõik sama tickeri müügid (ja mahakandmine) ühel real
+  var et = {};
+  myygid.forEach(function (m) {
+    var x = et[m.t] = et[m.t] || { t: m.t, kasum: 0, kulu: 0, pw: 0, pq: 0, paevad: {}, d: m.d, d1: m.d, maha: false, ainultMaha: true };
+    x.kasum += m.kasum; x.kulu += m.kulu;
+    if (m.paevi != null) { x.pw += m.paevi * m.kulu; x.pq += m.kulu; }
+    if (m.maha) x.maha = true; else { x.ainultMaha = false; x.paevad[m.d] = 1; }
+    if (m.d > x.d) x.d = m.d; if (m.d < x.d1) x.d1 = m.d;
+  });
+  var el = Object.keys(et).map(function (k) { var x = et[k]; return { t: x.t, kuva: nimi(x.t).kuva, d: x.d, d1: x.d1, n: Object.keys(x.paevad).length, kasum: r2(x.kasum),
+    pr: x.kulu > 0 ? x.kasum / x.kulu : null, kulu: x.kulu, paevi: x.pq > 0 ? Math.round(x.pw / x.pq) : null, maha: x.maha, ainultMaha: x.ainultMaha }; });
+  var parimad = el.filter(function (x) { return !x.ainultMaha; }).sort(function (a, b) { return b.kasum - a.kasum; });
+  var halvimad = el.slice().sort(function (a, b) { return a.kasum - b.kasum; });
+  var protsent = el.filter(function (x) { return !x.ainultMaha && x.pr != null && x.kulu > 300; }).sort(function (a, b) { return b.pr - a.pr; });
+  el.forEach(function (x) { delete x.kulu; delete x.ainultMaha; });
   var vahemik = [[0, 90, 'Alla 3 kuu'], [90, 365, '3–12 kuud'], [365, 730, '1–2 aastat'], [730, 1e9, 'Üle 2 aasta']].map(function (b) {
     var xs = mk.filter(function (x) { return !x.maha && x.paevi != null && x.paevi >= b[0] && x.paevi < b[1]; });
     return { n: b[2], myyke: xs.length, plussis: xs.filter(function (x) { return x.kasum > 0; }).length, kasum: r2(xs.reduce(function (a, x) { return a + x.kasum; }, 0)) };
