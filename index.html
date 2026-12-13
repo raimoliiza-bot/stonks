@@ -382,6 +382,17 @@
     padding:10px 16px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;box-shadow:0 10px 30px #0009;max-width:calc(100vw - 32px)}
   #toast.on{opacity:1;transform:translate(-50%,0)}
   @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+  .st-tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+  .st-tbl th:first-child,.st-tbl td:first-child{text-align:left;padding-left:0}
+  .st-tbl td,.st-tbl th{padding:8px 0 8px 8px}
+  .st-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .st-bars{display:flex;align-items:flex-end;gap:8px;height:150px;margin:14px 0 6px;padding-top:18px}
+  .st-bars > div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0}
+  .st-bars i{display:block;width:100%;max-width:46px;background:var(--gold);border-radius:4px 4px 0 0;min-height:2px}
+  .st-bars span{font-size:11.5px;color:var(--muted);margin-top:4px} .st-bars b{font-size:11.5px;font-weight:500;margin-bottom:3px;white-space:nowrap}
+  .st-list{list-style:none;margin:0;padding:0} .st-list li{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line-soft);font-size:14px}
+  .st-list li small{display:block;color:var(--muted);font-size:12px} .st-list .r{text-align:right;white-space:nowrap}
+  .st-heat{table-layout:fixed} .st-heat td,.st-heat th{font-size:11px;padding:6px 1px;text-align:center} .st-heat td:first-child,.st-heat th:first-child{width:36px;text-align:left}
 </style>
 </head>
 <body>
@@ -403,6 +414,7 @@
     <button type="button" data-view="ulevaade" aria-pressed="false">Tootlus ja vara</button>
     <button type="button" data-view="kuld" aria-pressed="false">Kuld</button>
     <button type="button" data-view="eesmark" aria-pressed="false">Eesmärk</button>
+    <button type="button" data-view="stat" aria-pressed="false">Statistika</button>
     <button type="button" data-view="seaded" aria-pressed="false">Seaded</button>
   </div>
   <div id="app"><div class="state">Laen andmeid…</div></div>
@@ -1660,6 +1672,69 @@ function viewSeaded(d){
      '<p style="margin:0">Hiljem skripti uuendades: Deploy → Manage deployments → pliiats → Version: New version. Nii jääb link samaks.</p></details>';
   return h;
 }
+/* ---------------- Statistika (äpp 28 / server 20) ---------------- */
+S.stat=null;
+function statLae(){
+  var key=S.p||'';
+  if(S.stat&&S.stat.key===key&&(Date.now()-S.stat.t<6e5||S.stat.laen)) return;
+  var cc=null; try{ cc=JSON.parse(store('pf_stat_'+key)||'null'); }catch(x){}
+  if(!S.stat||S.stat.key!==key) S.stat=cc?{key:key,r:cc,t:0,vana:true}:{key:key,r:null,t:0};
+  S.stat.laen=true;
+  api('statistika',{p:S.p},function(r){ S.stat={key:key,r:r,t:Date.now()}; try{ store('pf_stat_'+key,JSON.stringify(r)); }catch(x){} if(S.view==='stat'&&(S.p||'')===key) render(); },
+    function(e){ if(S.stat) S.stat.laen=false; if(S.stat&&S.stat.r){ toast('Statistika värskendus ebaõnnestus – näitan viimati laetud andmeid'); return; } var b=$('statBox'); if(b) b.innerHTML='<p class="empty">Statistikat ei saanud laadida: '+esc(e.message||e)+(/Tundmatu tegevus|statistika/i.test(e.message||'')?' (uuenda server versioonile 20)':'')+'</p>'; });
+  if(cc&&S.view==='stat'&&!S.statJoon){ S.statJoon=1; render(); S.statJoon=0; }
+}
+function stKp(d){ return d?kp(d):'–'; }
+function viewStat(d){
+  if(!S.stat||!S.stat.r) return '<section class="sec"><div id="statBox"><p class="empty">Laen statistikat…</p></div></section>';
+  var r=S.stat.r, A=r.aastad||[], f=r.faktid||{}, h='';
+  var sum=function(k){ return A.reduce(function(a,x){ return a+(x[k]||0); },0); };
+  var real=sum('real')+sum('korr'), div=sum('div'), neto=sum('sisse')-sum('valja');
+  h+='<dl class="stats">'+
+    '<div><dt>Realiseeritud kasum</dt><dd class="'+cls(real)+'">'+eurS(real)+'<small>müükidest (FIFO)</small></dd></div>'+
+    '<div><dt>Dividendid</dt><dd class="up">'+eurS(div)+'<small>pärast maksu</small></dd></div>'+
+    '<div><dt>Neto sissemaks</dt><dd>'+eur(neto)+'<small>alates '+stKp(r.esimene)+'</small></dd></div>'+
+    '<div><dt>Kasumlikud müügid</dt><dd>'+(f.myyke?nf0.format(f.plussis/f.myyke*100)+'%':'–')+'<small>'+(f.plussis||0)+' / '+(f.myyke||0)+' müüki</small></dd></div></dl>';
+  // aastad
+  var ar=A.map(function(a){ return '<tr><td><b>'+a.y+'</b></td><td>'+eur(a.sisse-a.valja)+'</td><td class="'+cls(a.real+a.korr)+'">'+eurS(a.real+a.korr)+'</td><td>'+eur(a.div)+'</td><td>'+eur(a.tasud)+'</td></tr>'; }).join('');
+  h+=fold('stA','Aastad','', '<div class="st-wrap"><table class="st-tbl"><thead><tr><th>Aasta</th><th>Sissemaks</th><th>Kasum</th><th>Dividend</th><th>Tasud</th></tr></thead><tbody>'+ar+
+    '<tr><td><b>Kokku</b></td><td><b>'+eur(neto)+'</b></td><td class="'+cls(real)+'"><b>'+eurS(real)+'</b></td><td><b>'+eur(div)+'</b></td><td><b>'+eur(sum('tasud'))+'</b></td></tr></tbody></table></div>'+
+    '<p class="cmp-note">Sissemaks = neto (sisse − välja). Kasum = realiseeritud müükidest, sisaldab korrektsioone (nt valuutavahetuse kursivahe). Turuväärtus aasta lõpus on vahekaardil „Tootlus ja vara“.</p>');
+  // dividendid ajas
+  var mx=Math.max.apply(null,A.map(function(a){ return a.div; }).concat([1]));
+  var bars='<div class="st-bars">'+A.map(function(a){ return '<div><b>'+(S.peida?'•••':nf0.format(Math.round(a.div)))+'</b><i style="height:'+Math.max(1,a.div/mx*100)+'%"></i><span>'+a.y+'</span></div>'; }).join('')+'</div>';
+  var K=r.kuud||{}, ys=Object.keys(K).sort(), mmx=0; ys.forEach(function(y){ K[y].forEach(function(v){ if(v>mmx) mmx=v; }); });
+  var heat='<div class="st-wrap"><table class="st-tbl st-heat"><thead><tr><th></th>'+['J','V','M','A','M','J','J','A','S','O','N','D'].map(function(k){ return '<th>'+k+'</th>'; }).join('')+'</tr></thead><tbody>'+
+    ys.map(function(y){ return '<tr><td><b>'+y+'</b></td>'+K[y].map(function(v){ var a=mmx>0?v/mmx:0; return '<td style="background:rgba(212,167,44,'+(v>0?(0.12+a*0.6).toFixed(2):0)+')">'+(v>0.5?(S.peida?'•':nf0.format(Math.round(v))):'')+'</td>'; }).join('')+'</tr>'; }).join('')+'</tbody></table></div>';
+  h+=fold('stD','Dividendid ajas','',bars+heat+'<p class="cmp-note">Summad eurodes pärast kinnipeetud maksu, kuu järgi, millal raha kontole laekus.</p>','<b class="up">'+eurS(div)+'</b> kokku');
+  // dividendid ettevõtete kaupa
+  var DL=r.dividendid||[], dlN=S.stDAll?DL.length:Math.min(DL.length,12);
+  var dl=DL.slice(0,dlN).map(function(x){ return '<li><div><b>'+esc(x.kuva)+'</b>'+(x.hoitud?'':' <small style="display:inline;color:var(--muted)">müüdud</small>')+'<small>'+x.n+' makset · '+stKp(x.esim)+' – '+stKp(x.viim)+'</small></div><div class="r">'+eur(x.kokku)+'<small>'+Object.keys(x.y).sort().slice(-2).map(function(y){ return y+': '+eur(x.y[y]); }).join(' · ')+'</small></div></li>'; }).join('');
+  h+=fold('stDE','Dividendid ettevõtete kaupa','','<ul class="st-list">'+dl+'</ul>'+(DL.length>12?'<p style="margin:8px 0 0"><button type="button" class="btn" id="stDAll">'+(S.stDAll?'Näita vähem':'Näita kõiki ('+DL.length+')')+'</button></p>':''),DL.length+' ettevõtet');
+  // suletud positsioonid
+  var SL=r.suletud||[], slN=S.stSAll?SL.length:Math.min(SL.length,15), sk=SL.reduce(function(a,x){ return a+x.kokku; },0);
+  var sl=SL.slice(0,slN).map(function(x){ var pr=x.inv>0?x.kokku/x.inv:null; return '<li><div><b>'+esc(x.kuva)+'</b><small>'+(x.esim?x.esim.slice(0,4):'?')+'–'+(x.viim?x.viim.slice(0,4):'?')+' · '+x.myyke+' müüki'+(x.div?' · div '+eur(x.div):'')+'</small></div><div class="r"><span class="'+cls(x.kokku)+'">'+eurS(x.kokku)+'</span><small class="'+cls(pr)+'">'+pct(pr)+' investeeritust</small></div></li>'; }).join('');
+  h+=fold('stS','Maha müüdud ettevõtted','','<ul class="st-list">'+sl+'</ul>'+(SL.length>15?'<p style="margin:8px 0 0"><button type="button" class="btn" id="stSAll">'+(S.stSAll?'Näita vähem':'Näita kõiki ('+SL.length+')')+'</button></p>':'')+
+    '<p class="cmp-note">Kokku = realiseeritud kasum + dividendid. Tootlus = kokku / kõik selle aktsia ostud. Osaliselt müüdud ja veel hoitud aktsiad on portfellis.</p>','<b class="'+cls(sk)+'">'+eurS(sk)+'</b> · '+SL.length+' ettevõtet');
+  // parimad ja halvimad
+  var li=function(x){ return '<li><div><b>'+esc(x.kuva)+'</b><small>'+stKp(x.d)+(x.paevi!=null?' · hoitud '+(x.paevi>=365?nf1.format(x.paevi/365)+' a':x.paevi+' p'):'')+(x.maha?' · maha kantud':'')+'</small></div><div class="r"><span class="'+cls(x.kasum)+'">'+eurS(x.kasum)+'</span><small class="'+cls(x.pr)+'">'+pct(x.pr)+'</small></div></li>'; };
+  h+=fold('stP','Parimad müügid','','<ul class="st-list">'+(r.parimad||[]).map(li).join('')+'</ul>'+((r.protsent||[]).length?'<h3 style="font-size:14px;margin:16px 0 4px">Suurim tootlus % (soetus üle 300 €)</h3><ul class="st-list">'+r.protsent.map(li).join('')+'</ul>':''),'');
+  h+=fold('stH','Halvimad müügid','','<ul class="st-list">'+(r.halvimad||[]).map(li).join('')+'</ul><p class="cmp-note">Müügid on koondatud ticker + päev kaupa (osatäitmised koos).</p>','');
+  // hoidmisaeg
+  var hr=(r.hoidmine||[]).map(function(x){ return '<tr><td>'+x.n+'</td><td>'+x.myyke+'</td><td>'+(x.myyke?nf0.format(x.plussis/x.myyke*100)+'%':'–')+'</td><td class="'+cls(x.kasum)+'">'+eurS(x.kasum)+'</td></tr>'; }).join('');
+  h+=fold('stHo','Hoidmisaeg ja tulemus','','<div class="st-wrap"><table class="st-tbl"><thead><tr><th>Hoidmisaeg</th><th>Müüke</th><th>Plussis</th><th>Kasum</th></tr></thead><tbody>'+hr+'</tbody></table></div>','');
+  // faktid
+  var kuuN=function(m){ return m?KUUD[+m.m.slice(5)-1]+' '+m.m.slice(0,4):'–'; };
+  h+=fold('stF','Muud faktid','','<dl class="stats">'+
+    '<div><dt>Parim kuu</dt><dd class="up">'+(f.parimKuu?eurS(f.parimKuu.k):'–')+'<small>'+kuuN(f.parimKuu)+'</small></dd></div>'+
+    '<div><dt>Halvim kuu</dt><dd class="down">'+(f.halvimKuu?eurS(f.halvimKuu.k):'–')+'<small>'+kuuN(f.halvimKuu)+'</small></dd></div>'+
+    '<div><dt>Suurim ost</dt><dd>'+(f.suurOst?eur(f.suurOst.eur):'–')+'<small>'+(f.suurOst?esc(f.suurOst.kuva)+' · '+stKp(f.suurOst.d):'')+'</small></dd></div>'+
+    '<div><dt>Suurim müük</dt><dd>'+(f.suurMyyk?eur(f.suurMyyk.eur):'–')+'<small>'+(f.suurMyyk?esc(f.suurMyyk.kuva)+' · '+stKp(f.suurMyyk.d):'')+'</small></dd></div>'+
+    '<div><dt>Tasud kokku</dt><dd>'+eur(f.tasud)+'<small>tehingu- ja kontotasud</small></dd></div>'+
+    '<div><dt>Erinevaid väärtpabereid</dt><dd>'+(f.tickereid||0)+'<small>alates '+stKp(r.esimene)+'</small></dd></div>'+
+    '<div><dt>Enim kaubeldud</dt><dd style="font-size:15px">'+(f.enim||[]).map(function(x){ return esc(x.kuva)+' ('+x.n+')'; }).join(', ')+'<small>orderit</small></dd></div>'+'<div><dt>Esimene tehing</dt><dd style="font-size:15px">'+stKp(r.esimene)+'<small>'+(r.portfellid||[]).join(' + ')+'</small></dd></div></dl>','');
+  return h;
+}
 function render(d){
   if(d) { S.data=d; S.p=d.valik||d.portfell; } else d=S.data;
   var ks=$('konto'), pf=d.portfellid||[];
@@ -1668,13 +1743,14 @@ function render(d){
   $('btnAdd').hidden=!!d.koos; $('app').classList.toggle('ro',!!d.koos);
   [].forEach.call($('nav').children,function(b){ b.setAttribute('aria-pressed',b.dataset.view===S.view); });
   var h=notes(d);
-  if(S.view==='ulevaade') h+=viewYlevaade(d); else if(S.view==='kuld') h+=viewKuld(d); else if(S.view==='eesmark') h+=viewEesmark(d); else if(S.view==='seaded') h+=viewSeaded(d); else h+=viewPortfell(d);
+  if(S.view==='ulevaade') h+=viewYlevaade(d); else if(S.view==='kuld') h+=viewKuld(d); else if(S.view==='eesmark') h+=viewEesmark(d); else if(S.view==='seaded') h+=viewSeaded(d); else if(S.view==='stat') h+=viewStat(d); else h+=viewPortfell(d);
   $('app').innerHTML=h;
   var kurss=Object.keys(d.kursid).map(function(k){ return '1 '+k+' = '+mkf(3,4).format(d.kursid[k])+' €'; }).join(', ');
-  $('foot').hidden=false; $('foot').textContent='Hinnad uuendatud '+(d.uuendatud||'–')+(kurss?'. Kurss: '+kurss:'')+'. Hinnad võivad olla kuni 15 minutit vanad.'+(function(){ var a=d.hinnaAllikad; if(!a) return ''; var n={Yahoo:'Yahoo',GitHub:'GitHub',Google:'Google Finance',puudub:'puudub'}, k=Object.keys(a); if(k.length===1&&k[0]==='Yahoo') return ' Allikas: Yahoo.'; return ' Allikad: '+k.map(function(x){ return (n[x]||x)+' '+a[x]; }).join(', ')+'.'; })()+' Äpi versioon 27, serveri versioon '+(d.serveriVersioon||'vana')+'.';
+  $('foot').hidden=false; $('foot').textContent='Hinnad uuendatud '+(d.uuendatud||'–')+(kurss?'. Kurss: '+kurss:'')+'. Hinnad võivad olla kuni 15 minutit vanad.'+(function(){ var a=d.hinnaAllikad; if(!a) return ''; var n={Yahoo:'Yahoo',GitHub:'GitHub',Google:'Google Finance',puudub:'puudub'}, k=Object.keys(a); if(k.length===1&&k[0]==='Yahoo') return ' Allikas: Yahoo.'; return ' Allikad: '+k.map(function(x){ return (n[x]||x)+' '+a[x]; }).join(', ')+'.'; })()+' Äpi versioon 28, serveri versioon '+(d.serveriVersioon||'vana')+'.';
   if(S.view==='eesmark') eeUuenda();
   if(S.view==='ulevaade') liikLae();
   if(S.view==='kuld') kuldLae();
+  if(S.view==='stat') statLae();
   if(S.view==='portfell'){ drawChart(); drawDay(); drawHeat(); drawTable(); if($('sihidBox')) $('sihidBox').innerHTML=sihidHtml(d); }
 }
 function fail(e){
@@ -1824,6 +1900,7 @@ function submitForm(ev){
 
 // ---------- sündmused ----------
 document.addEventListener('click',function(ev){
+  var stb=ev.target.closest&&ev.target.closest('#stDAll,#stSAll'); if(stb){ if(stb.id==='stDAll') S.stDAll=!S.stDAll; else S.stSAll=!S.stSAll; render(); return; }
   var b=ev.target.closest('button'), row;
   if(b){
     if(b.dataset.fold){ var fid=b.dataset.fold; if(S.kinni[fid]) delete S.kinni[fid]; else S.kinni[fid]=1; store('pf_kinni',JSON.stringify(S.kinni)); render(); return; }
