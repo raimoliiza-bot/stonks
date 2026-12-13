@@ -44,17 +44,26 @@ function PF_api(tegevus, q) {
   try {
     if (typeof q === 'string') q = JSON.parse(q || '{}');
     q = q || {};
-    if (tegevus === 'andmed' || tegevus === 'statistika') {          // vastus vahemälust (kuni 5 min või järgmise muudatuseni)
-      var vm = PF_vmLoe_(tegevus, q.p); if (vm) return vm;
-      var vr = tegevus === 'andmed' ? PF_andmed_(q.p) : PF_statistika_(q.p);
-      if (vr && !vr.viga) PF_vmPane_(tegevus, q.p, vr);
+    if ({ andmed: 1, statistika: 1, liikumine: 1, kuld: 1, posAjalugu: 1 }[tegevus]) {   // vastus vahemälust (kuni 5 min või järgmise muudatuseni)
+      var vk = tegevus === 'posAjalugu' ? (q.p || '') + '|' + (q.t || '') : q.p;
+      var vm = PF_vmLoe_(tegevus, vk); if (vm) return vm;
+      var vr = tegevus === 'andmed' ? PF_andmed_(q.p) : tegevus === 'statistika' ? PF_statistika_(q.p) :
+               tegevus === 'liikumine' ? PF_liikumine_(q.p) : tegevus === 'kuld' ? PF_kuldAndmed_(q.p) : PF_posAjalugu_(q.p, q.t);
+      if (vr && !vr.viga) PF_vmPane_(tegevus, vk, vr);
       return vr;
     }
     if (!{ ghTickerid: 1, liikumine: 1, kuld: 1, posAjalugu: 1, teavitusProov: 1 }[tegevus]) PF_vmTyhjenda_();
     if (tegevus === 'ghTickerid') { PF_ghVoti_(q.v); return PF_ghTickerid_(); }
     if (tegevus === 'varskenda') {
-      var viimane = PF_viimaneUuendus_(PF_loeHinnad_());
-      if (!viimane || (Date.now() - viimane.getTime()) / 1000 > PF_VARSKENDUS_VAHE) PF_varskendaHinnad(true);
+      var hh0 = PF_loeHinnad_(), viimane = PF_viimaneUuendus_(hh0), uusTicker = false;
+      try {                                                      // uus ticker (nt uus portfell) → hinnad kohe, mitte alles järgmisel ringil
+        var pf0 = PF_portfellid_();
+        for (var i0 = 0; i0 < pf0.length && !uusTicker; i0++) {
+          var s0 = PF_arvuta_(PF_loeTehingud_(pf0[i0]));
+          for (var t0 in s0.pos) if (s0.pos[t0].kogus > 0 && !(hh0[t0] && hh0[t0].hind > 0)) { uusTicker = true; break; }
+        }
+      } catch (e0) { }
+      if (uusTicker || !viimane || (Date.now() - viimane.getTime()) / 1000 > PF_VARSKENDUS_VAHE) PF_varskendaHinnad(true);
       return PF_andmed_(q.p);
     }
     if (tegevus === 'vara') {
@@ -521,7 +530,7 @@ function PF_andmed_(soov) {
   return {
     portfellid: portfellid, portfell: nimi, valik: koos ? '*' : nimi, koos: koos,
     uuendatud: uuendatud ? Utilities.formatDate(uuendatud, PF_CFG.ajavoond, 'dd.MM.yyyy HH:mm') : '',
-    serveriVersioon: 20, vanu: vanu, hinnaAllikad: allikad,
+    serveriVersioon: 21, vanu: vanu, hinnaAllikad: allikad,
     hinnadVanad: (function () { try { var om = {}; pos.forEach(function (x) { om[x.t] = true; }); var nn = new Date();
       return PF_vanadHinnad_(hinnad, om, nn).map(function (x) { return { kuva: x.kuva, u: x.u ? Utilities.formatDate(x.u, PF_CFG.ajavoond, 'dd.MM HH:mm') : '' }; }); } catch (ve) { return []; } })(), hinnata: s.puudu, pinOlemas: !!PF_PIN && String(PF_PIN).length >= 4,
     kokku: {
@@ -913,6 +922,7 @@ function PF_loeTehingud_(portfell) {
   for (var i = 0; i < v.length; i++) {
     var r = v[i];
     if (!r[2]) continue;
+    if (/^t[üu]{1,2}p$/i.test(String(r[2]).trim()) || /^portfell$/i.test(String(r[1]).trim())) continue; // kogemata kleebitud päiserida
     if (portfell && String(r[1]).trim() !== portfell) continue;
     var kurss = PF_num_(r[7]);
     out.push({

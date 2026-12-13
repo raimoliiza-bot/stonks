@@ -1110,7 +1110,10 @@ function liikLae(){
   if(!$('liikG')) return; var key=S.p+'|'+(S.data.uuendatud||'');
   if(S.liik[key]){ liikJoonista(S.liik[key]); return; }
   if(S.demo&&window.DEMO_LIIK){ S.liik[key]=DEMO_LIIK; liikJoonista(DEMO_LIIK); return; }
-  api('liikumine',{p:S.p},function(r){ S.liik[key]=r; if(S.view==='ulevaade') liikJoonista(r); },function(e){ var b=$('liikG'); if(b) b.innerHTML='<p class="empty">Päevaseise ei saanud laadida: '+esc(e.message||e)+'</p>'; });
+  var cc=null; try{ cc=JSON.parse(store('pf_liik_'+(S.p||''))||'null'); }catch(x){}
+  if(cc) liikJoonista(cc);   // eelmine seis kohe, värske asendab
+  if(S.liik[key+'#laen']) return; S.liik[key+'#laen']=1;
+  api('liikumine',{p:S.p},function(r){ S.liik[key]=r; try{ store('pf_liik_'+(S.p||''),JSON.stringify(r)); }catch(x){} if(S.view==='ulevaade') liikJoonista(r); },function(e){ S.liik[key+'#laen']=0; if(cc) return; var b=$('liikG'); if(b) b.innerHTML='<p class="empty">Päevaseise ei saanud laadida: '+esc(e.message||e)+'</p>'; });
 }
 function liikJoonista(r){
   var box=$('liikG'); if(!box) return;
@@ -1746,7 +1749,7 @@ function render(d){
   if(S.view==='ulevaade') h+=viewYlevaade(d); else if(S.view==='kuld') h+=viewKuld(d); else if(S.view==='eesmark') h+=viewEesmark(d); else if(S.view==='seaded') h+=viewSeaded(d); else if(S.view==='stat') h+=viewStat(d); else h+=viewPortfell(d);
   $('app').innerHTML=h;
   var kurss=Object.keys(d.kursid).map(function(k){ return '1 '+k+' = '+mkf(3,4).format(d.kursid[k])+' €'; }).join(', ');
-  $('foot').hidden=false; $('foot').textContent='Hinnad uuendatud '+(d.uuendatud||'–')+(kurss?'. Kurss: '+kurss:'')+'. Hinnad võivad olla kuni 15 minutit vanad.'+(function(){ var a=d.hinnaAllikad; if(!a) return ''; var n={Yahoo:'Yahoo',GitHub:'GitHub',Google:'Google Finance',puudub:'puudub'}, k=Object.keys(a); if(k.length===1&&k[0]==='Yahoo') return ' Allikas: Yahoo.'; return ' Allikad: '+k.map(function(x){ return (n[x]||x)+' '+a[x]; }).join(', ')+'.'; })()+' Äpi versioon 28, serveri versioon '+(d.serveriVersioon||'vana')+'.';
+  $('foot').hidden=false; $('foot').textContent='Hinnad uuendatud '+(d.uuendatud||'–')+(kurss?'. Kurss: '+kurss:'')+'. Hinnad võivad olla kuni 15 minutit vanad.'+(function(){ var a=d.hinnaAllikad; if(!a) return ''; var n={Yahoo:'Yahoo',GitHub:'GitHub',Google:'Google Finance',puudub:'puudub'}, k=Object.keys(a); if(k.length===1&&k[0]==='Yahoo') return ' Allikas: Yahoo.'; return ' Allikad: '+k.map(function(x){ return (n[x]||x)+' '+a[x]; }).join(', ')+'.'; })()+' Äpi versioon 29, serveri versioon '+(d.serveriVersioon||'vana')+'.';
   if(S.view==='eesmark') eeUuenda();
   if(S.view==='ulevaade') liikLae();
   if(S.view==='kuld') kuldLae();
@@ -1781,12 +1784,23 @@ function load(p, tegevus){
   if(apiUrl()&&soov&&(!S.data||S.data.valik!==soov&&S.data.portfell!==soov)){ var cc=null; try{ cc=JSON.parse(store('pf_last_'+soov)||'null'); }catch(x){}
     if(cc&&(cc.pos||cc.koos)){ S.vana=''; render(cc); } }
   if(!S.data) $('app').innerHTML='<div class="state">Laen andmeid'+lbTekst(tegevus||'andmed')+'</div>';
-  api(tegevus||'andmed',{p:soov},function(d){ setBusy(false); S.vana=''; if(!S.demo){ store('pf_p',d.valik||d.portfell); store('pf_last_'+(d.valik||d.portfell),JSON.stringify(d)); } render(d); },
+  api(tegevus||'andmed',{p:soov},function(d){ setBusy(false); S.vana=''; if(!S.demo){ store('pf_p',d.valik||d.portfell); store('pf_last_'+(d.valik||d.portfell),JSON.stringify(d)); } render(d); eelLae(); },
     function(e){ setBusy(false);
       // Võrguta või serveri vea korral näita viimati laetud andmeid, kui need on selles seadmes olemas.
       var c=null; if(apiUrl()&&(!S.data||(soov&&S.data.portfell!==soov))){ try{ c=JSON.parse(store('pf_last_'+soov)||store('pf_last_'+(store('pf_p')||''))||'null'); }catch(x){} }
       if(c&&c.pos){ S.vana=e.message||String(e); render(c); return; }
       fail(e); });
+}
+/* Teiste vaadete andmed taustal ette, et vahekaardi vahetus oleks kohene (äpp 29). */
+function eelLae(){
+  if(S.demo||!apiUrl()||!S.data) return; clearTimeout(eelLae.t);
+  eelLae.t=setTimeout(function(){
+    var p=S.p||'', key=p+'|'+(S.data.uuendatud||'');
+    if(!S.liik[key]&&!S.liik[key+'#laen']){ S.liik[key+'#laen']=1;
+      api('liikumine',{p:S.p},function(r){ S.liik[key]=r; try{ store('pf_liik_'+p,JSON.stringify(r)); }catch(x){} if(S.view==='ulevaade') liikJoonista(r); },function(){ S.liik[key+'#laen']=0; }); }
+    if(!(S.stat&&S.stat.key===p&&(S.stat.laen||Date.now()-S.stat.t<6e5))) statLae();
+    if(!(S.kuld&&S.kuld.key===p)) kuldLae();
+  },1500);
 }
 function toast(t){ var el=$('toast'); el.textContent=t; el.classList.add('on'); clearTimeout(toast.t); toast.t=setTimeout(function(){ el.classList.remove('on'); },3800); }
 function varaPin(pinEl){ var pin=(pinEl&&pinEl.value)||store('pf_pin'); if(pinEl&&pinEl.value) store('pf_pin',pinEl.value); return pin; }
