@@ -530,7 +530,7 @@ function PF_andmed_(soov) {
   return {
     portfellid: portfellid, portfell: nimi, valik: koos ? '*' : nimi, koos: koos,
     uuendatud: uuendatud ? Utilities.formatDate(uuendatud, PF_CFG.ajavoond, 'dd.MM.yyyy HH:mm') : '',
-    serveriVersioon: 21, vanu: vanu, hinnaAllikad: allikad,
+    serveriVersioon: 23, vanu: vanu, hinnaAllikad: allikad,
     hinnadVanad: (function () { try { var om = {}; pos.forEach(function (x) { om[x.t] = true; }); var nn = new Date();
       return PF_vanadHinnad_(hinnad, om, nn).map(function (x) { return { kuva: x.kuva, u: x.u ? Utilities.formatDate(x.u, PF_CFG.ajavoond, 'dd.MM HH:mm') : '' }; }); } catch (ve) { return []; } })(), hinnata: s.puudu, pinOlemas: !!PF_PIN && String(PF_PIN).length >= 4,
     kokku: {
@@ -615,7 +615,7 @@ var PF_AJALUGU_ALUS = 8;   // veergude arv enne võrdlusindekseid
 var PF_AJALUGU_PAIS = ['Kuupäev', 'Portfell', 'Väärtus €', 'Netosissemaksed €', 'Kasum €',
                        'Osakuid', 'Osaku hind', 'Märkus'].concat(PF_CFG.vordlus.map(function (t) { return PF_kuvanimi_(t); })).concat(['Muu vara €']);
 var PF_AJALUGU_MUU = PF_AJALUGU_ALUS + PF_CFG.vordlus.length;   // muu vara (kuld, pension jne) väärtus selle päeva seisuga
-var PF_TYYBID = ['Ost', 'Müük', 'Sissemakse', 'Väljamakse', 'Dividend', 'Tasu', 'Korrektsioon', 'Välja', 'Sisse'];
+var PF_TYYBID = ['Ost', 'Müük', 'Sissemakse', 'Väljamakse', 'Dividend', 'Tasu', 'Korrektsioon', 'Välja', 'Sisse', 'Ettevõte'];
 /** Demo-kontod (nimi algab sõnaga Demo) ei lähe koondvaatesse ega kokkuvõtetesse. */
 function PF_onDemo_(n) { return /^demo/i.test(String(n || '').trim()); }
 
@@ -943,7 +943,7 @@ function PF_loeTehingud_(portfell) {
  * valjund.myygid (kui antud) saab iga müügi/mahakandmise detailid statistika jaoks.
  */
 function PF_arvuta_(tehingud, valjund) {
-  var s = { raha: 0, netoSisse: 0, realiseeritud: 0, dividendid: 0, tasud: 0, korrektsioon: 0, pos: {} }, ootel = null;
+  var s = { raha: 0, netoSisse: 0, realiseeritud: 0, dividendid: 0, tasud: 0, korrektsioon: 0, ettevote: 0, pos: {} }, ootel = null;
   var pos = function (t) {
     var p = s.pos[t.ticker];
     if (!p) p = s.pos[t.ticker] = { ticker: t.ticker, valuuta: t.valuuta, kogus: 0, kuluOma: 0, kuluEur: 0, realiseeritud: 0, partiid: [] };
@@ -1012,6 +1012,7 @@ function PF_arvuta_(tehingud, valjund) {
     else if (t.tyyp === 'Dividend')     { s.raha += t.summa; s.dividendid += t.summa; }
     else if (t.tyyp === 'Tasu')         { s.raha -= t.summa; s.tasud += t.summa; }
     else if (t.tyyp === 'Korrektsioon') { s.raha += t.summa; s.korrektsioon += t.summa; }
+    else if (t.tyyp === 'Ettevõte')    { s.raha += t.summa; s.netoSisse += t.summa; s.ettevote += t.summa; }   // ettevõtte raha (+ sisse, − välja): investeeritud kapital, aga mitte isiklik sissemakse; kasum jääb kasumiks
     else throw new Error('Tundmatu tehingu tüüp: ' + t.tyyp);
   }
   mahakanna();
@@ -1141,7 +1142,7 @@ function PF_lisaTehing(t) {
     summa = PF_umarda_(kogus * hind * kurss, 2);
   } else {
     summa = PF_num_(t.summa);
-    if (!(summa > 0) && t.tyyp !== 'Korrektsioon') throw new Error('Summa (EUR) puudub');
+    if (!(summa > 0) && t.tyyp !== 'Korrektsioon' && t.tyyp !== 'Ettevõte') throw new Error('Summa (EUR) puudub');
   }
   var kuupaev = t.kuupaev ? new Date(t.kuupaev) : new Date();
   PF_leht_(PF_CFG.lehed.tehingud).appendRow(
@@ -3097,7 +3098,7 @@ function PF_statistika_(soov) {
   var paev = function (d) { return d instanceof Date ? PF_paev_(d) : String(d || '').slice(0, 10); };
   var r2 = function (x) { return Math.round((x || 0) * 100) / 100; };
   var aastad = {}, kuud = {}, divT = {}, tick = {}, myygid = [], orderid = {}, ostud = [], esimene = null, tasudKokku = 0;
-  var A = function (y) { return aastad[y] = aastad[y] || { y: y, sisse: 0, valja: 0, real: 0, div: 0, tasud: 0, korr: 0, ost: 0, myyk: 0 }; };
+  var A = function (y) { return aastad[y] = aastad[y] || { y: y, sisse: 0, valja: 0, real: 0, div: 0, tasud: 0, korr: 0, ost: 0, myyk: 0, ettev: 0 }; };
   var T = function (t) { return tick[t] = tick[t] || { t: t, real: 0, div: 0, myyke: 0, oste: 0, inv: 0, tulu: 0, esim: null, viim: null, hoitud: 0, kontod: {}, suletud: {} }; };
   nimed.forEach(function (konto) {
     var teh = PF_loeTehingud_(konto), out = { myygid: [] }, s;
@@ -3116,6 +3117,7 @@ function PF_statistika_(soov) {
       }
       else if (t.tyyp === 'Tasu') { a.tasud += t.summa; tasudKokku += t.summa; }
       else if (t.tyyp === 'Korrektsioon') a.korr += t.summa;
+      else if (t.tyyp === 'Ettevõte') a.ettev += t.summa;
       else if (t.tyyp === 'Ost' || t.tyyp === 'Müük') {
         var eur = t.kogus * t.hind * t.kurss, z = T(t.ticker); z.kontod[konto] = 1;
         a.tasud += t.tasu || 0; tasudKokku += t.tasu || 0;
@@ -3171,7 +3173,7 @@ function PF_statistika_(soov) {
   var suletud = tl.filter(function (x) { return x.suletud && !x.hoitud && x.myyke > 0; }).sort(function (a, b) { return b.kokku - a.kokku; });
   var dl = Object.keys(divT).map(function (t) { var x = divT[t], k = 0; for (var y in x.y) { x.y[y] = r2(x.y[y]); k += x.y[y]; } return { t: t, kuva: nimi(t).kuva, y: x.y, kokku: r2(k), n: x.n, esim: x.esim, viim: x.viim, hoitud: !!(tick[t] && tick[t].hoitud > 1e-9) }; })
                .filter(function (x) { return Math.abs(x.kokku) >= 0.01; }).sort(function (a, b) { return b.kokku - a.kokku; });
-  var al = Object.keys(aastad).sort().map(function (y) { var a = aastad[y]; return { y: y, sisse: r2(a.sisse), valja: r2(a.valja), real: r2(a.real), div: r2(a.div), tasud: r2(a.tasud), korr: r2(a.korr), ost: r2(a.ost), myyk: r2(a.myyk) }; });
+  var al = Object.keys(aastad).sort().map(function (y) { var a = aastad[y]; return { y: y, sisse: r2(a.sisse), valja: r2(a.valja), real: r2(a.real), div: r2(a.div), tasud: r2(a.tasud), korr: r2(a.korr), ost: r2(a.ost), myyk: r2(a.myyk), ettev: r2(a.ettev) }; });
   var ku = {}; for (var y in kuud) ku[y] = kuud[y].map(r2);
   var plussis = mk.filter(function (x) { return !x.maha && x.kasum > 0; }).length, myykeN = mk.filter(function (x) { return !x.maha; }).length;
   return {
@@ -3213,3 +3215,33 @@ function PF_vmPane_(tegevus, p, obj) {
   } catch (e) {}
 }
 function PF_vmTyhjenda_() { try { CacheService.getScriptCache().put('PF_vm_ver', String(Date.now()), 21600); } catch (e) {} }
+
+
+/**
+ * ÜHEKORDNE (14.12.2026): Wenbrise raha arvestus.
+ * Ettevõtte raha investeerimiskontole/-lt ei ole enam Sissemakse/Väljamakse, vaid tüüp "Ettevõte" (+ sisse, − välja).
+ * Wenbrise dividendid Raimo LHV investeerimiskontole (02.04.2024 33 000 €, 04.04.2025 3 500 €) lähevad Sissemakseks.
+ * Raha jääk ja aktsiate kasum ei muutu. Käivita Apps Scriptis üks kord: vali PF_wenbrisYmber → Run.
+ */
+function PF_wenbrisYmber() {
+  var sh = PF_leht_(PF_CFG.lehed.tehingud), n = sh.getLastRow() - 1;
+  if (n < 1) return 'Tehinguid pole';
+  var v = sh.getRange(2, 1, n, 11).getValues(), muudetud = 0, juba = false;
+  for (var i = 0; i < v.length; i++) {
+    var pf = String(v[i][1]).trim(), ty = String(v[i][2]).trim(), km = String(v[i][10]);
+    if (/Wenbrise dividend isiklikule/.test(km)) juba = true;
+    if (pf !== 'Raimo' || !/wenbris/i.test(km)) continue;
+    var su = Math.abs(PF_num_(v[i][9]) || 0);
+    if (ty === 'Sissemakse') { sh.getRange(i + 2, 3).setValue('Ettevõte'); sh.getRange(i + 2, 10).setValue(su); muudetud++; }
+    else if (ty === 'Väljamakse') { sh.getRange(i + 2, 3).setValue('Ettevõte'); sh.getRange(i + 2, 10).setValue(-su); muudetud++; }
+  }
+  if (!juba) {
+    [[new Date(2024, 3, 2, 12), 33000], [new Date(2025, 3, 4, 12), 3500]].forEach(function (x) {
+      sh.appendRow([x[0], 'Raimo', 'Ettevõte', '', '', '', 'EUR', 1, 0, -x[1], 'Wenbrise dividend isiklikule kontole (ettevõttest välja)']);
+      sh.appendRow([x[0], 'Raimo', 'Sissemakse', '', '', '', 'EUR', 1, 0, x[1], 'Wenbrise dividend isiklikule kontole · LHV']);
+    });
+  }
+  PF__teh = null; PF_vmTyhjenda_();
+  try { PF_kirjutaPositsioonid_(); } catch (e) {}
+  return 'Muudetud ' + muudetud + ' rida' + (juba ? ', dividendiread olid juba olemas' : ', lisatud 4 rida');
+}
