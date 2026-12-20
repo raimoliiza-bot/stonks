@@ -369,6 +369,18 @@ function PF_andmed_(soov) {
   }
   var aastaAlgus = null, sellAasta = tana.slice(0, 4);
   for (var b = 0; b < ajalugu.length; b++) if (ajalugu[b].d.slice(0, 4) < sellAasta) aastaAlgus = ajalugu[b];
+  // Selle aasta netosissemaksed otse Tehingud lehelt (nagu Statistika vahelehel), mitte Ajalugu lehe s-i vahest:
+  // Ajalugu vanad s väärtused võivad olla teise arvestuse järgi (nt 13.12.2026 import pangaväljavõtetest).
+  var sisseAastal = 0;
+  try {
+    var kontod = {}; nimed.forEach(function (x) { kontod[x] = true; });
+    PF_loeTehingud_().forEach(function (t) {
+      if (!kontod[t.portfell] || !(t.kuupaev instanceof Date) || PF_paev_(t.kuupaev).slice(0, 4) !== sellAasta) return;
+      if (t.tyyp === 'Sissemakse' || t.tyyp === 'Ettevõte') sisseAastal += t.summa;
+      else if (t.tyyp === 'Väljamakse') sisseAastal -= t.summa;
+    });
+  } catch (sae) { sisseAastal = aastaAlgus ? s.netoSisse - aastaAlgus.s : 0; }
+  var aastaKasum = aastaAlgus ? s.kokku - aastaAlgus.v - sisseAastal : null;
 
   // päeva jälg lehelt "Päev" + praegune hetk
   var joon = [], psh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Päev');
@@ -530,7 +542,7 @@ function PF_andmed_(soov) {
   return {
     portfellid: portfellid, portfell: nimi, valik: koos ? '*' : nimi, koos: koos,
     uuendatud: uuendatud ? Utilities.formatDate(uuendatud, PF_CFG.ajavoond, 'dd.MM.yyyy HH:mm') : '',
-    serveriVersioon: 23, vanu: vanu, hinnaAllikad: allikad,
+    serveriVersioon: 24, vanu: vanu, hinnaAllikad: allikad,
     hinnadVanad: (function () { try { var om = {}; pos.forEach(function (x) { om[x.t] = true; }); var nn = new Date();
       return PF_vanadHinnad_(hinnad, om, nn).map(function (x) { return { kuva: x.kuva, u: x.u ? Utilities.formatDate(x.u, PF_CFG.ajavoond, 'dd.MM HH:mm') : '' }; }); } catch (ve) { return []; } })(), hinnata: s.puudu, pinOlemas: !!PF_PIN && String(PF_PIN).length >= 4,
     kokku: {
@@ -539,8 +551,8 @@ function PF_andmed_(soov) {
       realiseerimata: r2(s.kokku - s.netoSisse - s.realiseeritud - s.dividendid),
       realiseeritud: r2(s.realiseeritud), dividendid: r2(s.dividendid),
       tana: r2(s.tana), tanaPr: eilne > 0 ? n(s.tana / eilne, 4) : null,
-      aastaPr: aastaAlgus ? n(osak / aastaAlgus.h - 1, 4) : null,
-      aastaEur: aastaAlgus ? r2((s.kokku - s.netoSisse) - (aastaAlgus.v - aastaAlgus.s)) : null,
+      aastaPr: aastaAlgus && aastaAlgus.v + sisseAastal / 2 > 0 ? n(aastaKasum / (aastaAlgus.v + sisseAastal / 2), 4) : null,
+      aastaEur: aastaAlgus ? r2(aastaKasum) : null, aastaSisse: aastaAlgus ? r2(sisseAastal) : null,
       algusestPr: ajalugu.length ? n(osak / ajalugu[0].h - 1, 4) : null,
       algus: ajalugu.length ? ajalugu[0].d : '',
       varad: r2(varadKokku), koik: r2(s.kokku + varadKokku)
