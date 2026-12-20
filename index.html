@@ -1481,6 +1481,7 @@ function aastad(d){
     var p=by[y], r={y:y,v:p.v,s:p.s,kasumKokku:p.v-p.s};
     if(prev){
       r.sisse=p.s-prev.s; r.kasum=(p.v-p.s)-(prev.v-prev.s); r.pr=p.h/prev.h-1;
+      if(y===viim&&y===String(new Date().getFullYear())&&d.kokku&&has(d.kokku.aastaSisse)&&has(d.kokku.aastaEur)){ r.sisse=d.kokku.aastaSisse; r.kasum=d.kokku.aastaEur; r.pr=has(d.kokku.aastaPr)?d.kokku.aastaPr:r.pr; }   // jooksev aasta serverist (sissemaksed Tehingud lehelt)
       var kuud=12; if(y===viim){ var a=ms(p.d), j=Date.UTC(+y,0,1); kuud=Math.max(0.5,(a-j)/864e5/30.44); }
       r.kuus=r.kasum/kuud;
       r.b=(d.vordlus||[]).map(function(x,i){ return p.b&&prev.b&&has(p.b[i])&&has(prev.b[i])?p.b[i]/prev.b[i]-1:null; });
@@ -1698,11 +1699,15 @@ function viewStat(d){
     '<div><dt>Dividendid</dt><dd class="up">'+eurS(div)+'<small>pärast maksu</small></dd></div>'+
     '<div><dt>Neto sissemaks</dt><dd>'+eur(neto)+'<small>alates '+stKp(r.esimene)+'</small></dd></div>'+
     '<div><dt>Kasumlikud müügid</dt><dd>'+(f.myyke?nf0.format(f.plussis/f.myyke*100)+'%':'–')+'<small>'+(f.plussis||0)+' / '+(f.myyke||0)+' müüki</small></dd></div></dl>';
-  // aastad
-  var ar=A.map(function(a){ return '<tr><td><b>'+a.y+'</b></td><td>'+eur(a.sisse-a.valja)+'</td><td class="'+cls(a.real+a.korr)+'">'+eurS(a.real+a.korr)+'</td><td>'+eur(a.div)+'</td><td>'+eur(a.tasud)+'</td></tr>'; }).join('');
+  // aastad: kasum = väärtus aasta lõpus − väärtus eelmise aasta lõpus − selle aasta sissemaks (väärtused Ajalugu lehelt)
+  var vLopp={}; ((d&&d.ajalugu)||[]).forEach(function(p){ vLopp[p.d.slice(0,4)]=p.v; });
+  var kasY=function(a,i){ var vE=vLopp[a.y], vA=i===0?0:vLopp[String(+a.y-1)], sis=a.sisse-a.valja;
+    if(!has(vE)||!has(vA)) return {k:null,pr:null}; var k=vE-vA-sis, alus=vA+sis/2; return {k:k,pr:alus>0?k/alus:null}; };
+  var KY=A.map(kasY), kasKokku=KY.every(function(x){ return has(x.k); })?KY.reduce(function(s,x){ return s+x.k; },0):null;
+  var ar=A.map(function(a,i){ var x=KY[i]; return '<tr><td><b>'+a.y+'</b></td><td>'+eur(a.sisse-a.valja)+'</td><td class="'+cls(x.k)+'">'+eurS(x.k)+(has(x.pr)?'<small>'+pct(x.pr)+'</small>':'')+'</td><td>'+eur(a.div)+'</td><td>'+eur(a.tasud)+'</td></tr>'; }).join('');
   h+=fold('stA','Aastad','', '<div class="st-wrap"><table class="st-tbl"><thead><tr><th>Aasta</th><th>Sissemaks</th><th>Kasum</th><th>Dividend</th><th>Tasud</th></tr></thead><tbody>'+ar+
-    '<tr><td><b>Kokku</b></td><td><b>'+eur(neto)+'</b></td><td class="'+cls(real)+'"><b>'+eurS(real)+'</b></td><td><b>'+eur(div)+'</b></td><td><b>'+eur(sum('tasud'))+'</b></td></tr></tbody></table></div>'+
-    (Math.abs(sum('ettev'))>0.5?'<p class="cmp-note">Sissemaks = sinu raha + ettevõttest isiklikule kontole kantud dividendid. Ettevõtte raha neto <b>'+eurS(sum('ettev'))+'</b> on see osa, mis teeniti Wenbrise tehingutega ja maksti dividendina välja – see on kasumi all, mitte sissemaksena. Investeeritud kokku: '+eur(neto+sum('ettev'))+'.</p>':'')+'<p class="cmp-note">Sissemaks = neto (sisse − välja). Kasum = realiseeritud müükidest, sisaldab korrektsioone (nt valuutavahetuse kursivahe). Turuväärtus aasta lõpus on vahekaardil „Tootlus ja vara“.</p>');
+    '<tr><td><b>Kokku</b></td><td><b>'+eur(neto)+'</b></td><td class="'+cls(kasKokku)+'"><b>'+eurS(kasKokku)+'</b></td><td><b>'+eur(div)+'</b></td><td><b>'+eur(sum('tasud'))+'</b></td></tr></tbody></table></div>'+
+    (Math.abs(sum('ettev'))>0.5?'<p class="cmp-note">Sissemaks = sinu raha + ettevõttest isiklikule kontole kantud dividendid. Ettevõtte raha neto <b>'+eurS(sum('ettev'))+'</b> on see osa, mis teeniti Wenbrise tehingutega ja maksti dividendina välja – see on kasumi all, mitte sissemaksena. Investeeritud kokku: '+eur(neto+sum('ettev'))+'.</p>':'')+'<p class="cmp-note">Sissemaks = neto (sisse − välja). Kasum = portfelli väärtus aasta lõpus (jooksval aastal täna) − väärtus eelmise aasta lõpus − selle aasta sissemaks; protsent selle all. Müükidest realiseeritud kasum on üleval kaardil.</p>');
   // dividendid ajas
   var mx=Math.max.apply(null,A.map(function(a){ return a.div; }).concat([1]));
   var bars='<div class="st-bars">'+A.map(function(a){ return '<div><b>'+(S.peida?'•••':nf0.format(Math.round(a.div)))+'</b><i style="height:'+Math.max(1,a.div/mx*100)+'%"></i><span>'+a.y+'</span></div>'; }).join('')+'</div>';
