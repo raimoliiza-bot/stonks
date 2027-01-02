@@ -542,7 +542,7 @@ function PF_andmed_(soov) {
   return {
     portfellid: portfellid, portfell: nimi, valik: koos ? '*' : nimi, koos: koos,
     uuendatud: uuendatud ? Utilities.formatDate(uuendatud, PF_CFG.ajavoond, 'dd.MM.yyyy HH:mm') : '',
-    serveriVersioon: 24, vanu: vanu, hinnaAllikad: allikad,
+    serveriVersioon: 25, vanu: vanu, hinnaAllikad: allikad,
     hinnadVanad: (function () { try { var om = {}; pos.forEach(function (x) { om[x.t] = true; }); var nn = new Date();
       return PF_vanadHinnad_(hinnad, om, nn).map(function (x) { return { kuva: x.kuva, u: x.u ? Utilities.formatDate(x.u, PF_CFG.ajavoond, 'dd.MM HH:mm') : '' }; }); } catch (ve) { return []; } })(), hinnata: s.puudu, pinOlemas: !!PF_PIN && String(PF_PIN).length >= 4,
     kokku: {
@@ -2737,7 +2737,8 @@ var PF_KV = {
   appUrl: 'https://raimoliiza-bot.github.io/stonks/',
   turg: [['^GSPC', 'S&P 500', ''], ['GC=F', 'Kuld', ' $'], ['BTC-USD', 'BTC', ' $']],
   uudisteAktsiaid: 5,      // mitme suurima üksikaktsia uudised
-  uudiseidTeemal: 2
+  uudiseidTeemal: 2,
+  nadalUudiseidKontol: 5   // nädalakirjas: mitme enim liikunud aktsia alla pannakse pealkiri (konto kohta)
 };
 // NYSE pühad (turg suletud). Uuenda kord aastas.
 var PF_USA_PUHAD = ['2026-01-01', '2026-01-19', '2026-02-16', '2026-04-03', '2026-05-25', '2026-06-19', '2026-07-03', '2026-09-07', '2026-11-26', '2026-12-25',
@@ -2851,14 +2852,14 @@ function PF_kvUudised_(paring, paevi, n) {
     return out;
   } catch (e) { return []; }
 }
-function PF_kvUudisteBlokk_(koond, paevi) {
+function PF_kvOnAktsia_(p) { return p.v > 0 && !/ETF|UCITS|iShares|Vanguard|Franklin|Xtrackers|Amundi/i.test(p.nimi || '') && !/-USD$|-EUR$|=/.test(p.t); }
+function PF_kvParing_(p) {
+  return '"' + String(p.nimi || p.kuva).replace(/,?\s+(Inc\.?|Corp\.?|Corporation|Holdings?|Ltd\.?|plc|N\.V\.|A\/S|AG|SE|Class [A-C])\b.*$/i, '').trim() + '" stock';
+}
+function PF_kvUudisteBlokk_(koond, paevi, ainultTurg) {
   var teemad = [['Turud', 'stock market'], ['Kuld', 'gold price']];
-  var aktsiad = (koond.pos || []).filter(function (p) { return p.v > 0 && !/ETF|UCITS|iShares|Vanguard|Franklin|Xtrackers|Amundi/i.test(p.nimi || '') && !/-USD$|-EUR$|=/.test(p.t); })
-    .sort(function (a, b) { return b.v - a.v; }).slice(0, PF_KV.uudisteAktsiaid);
-  aktsiad.forEach(function (p) {
-    var nimi = String(p.nimi || p.kuva).replace(/,?\s+(Inc\.?|Corp\.?|Corporation|Holdings?|Ltd\.?|plc|N\.V\.|A\/S|AG|SE|Class [A-C])\b.*$/i, '').trim();
-    teemad.push([p.kuva, '"' + nimi + '" stock']);
-  });
+  if (!ainultTurg) (koond.pos || []).filter(PF_kvOnAktsia_).sort(function (a, b) { return b.v - a.v; }).slice(0, PF_KV.uudisteAktsiaid)
+    .forEach(function (p) { teemad.push([p.kuva, PF_kvParing_(p)]); });
   var html = '';
   teemad.forEach(function (tm) {
     var u = PF_kvUudised_(tm[1], paevi, PF_KV.uudiseidTeemal);
@@ -2905,6 +2906,53 @@ function PF_kvKiriHtml_(pealkiri, sisu) {
 }
 
 /* ---------- nädal ---------- */
+/** Positsiooni nädala muutus eurodes hinna järgi. Nädala sees ostetud osa arvestatakse ostuhinnast, mitte nädalatagusest hinnast. */
+function PF_kvNadalEur_(p, ostud) {
+  if (!(p.v > 0) || !(p.hind > 0) || !(p.kogus > 0) || typeof p.nadalPr !== 'number' || !isFinite(p.nadalPr) || p.nadalPr <= -1) return null;
+  var vana = p.hind / (1 + p.nadalPr), k = p.v / (p.kogus * p.hind), eur = p.kogus * (p.hind - vana) * k, q = 0, vahe = 0;
+  (ostud || []).forEach(function (t) { if (t.valuuta === p.val && t.hind > 0) { q += t.kogus; vahe += t.kogus * (vana - t.hind); } });
+  if (q > 0) eur += vahe * Math.min(1, p.kogus / q) * k;
+  return eur;
+}
+/** Ühe konto plokk: positsioonid gruppide kaupa, nädala muutus % ja €, sihtjaotus grupi real, enim liikunud aktsiate all pealkiri. */
+function PF_kvKontoPlokk_(k, periood, piir, uudis) {
+  var d = k.d, sihid = d.sihid || {}, ostud = {}, gr = {}, tot = 0;
+  PF_loeTehingud_(k.nimi).forEach(function (t) {
+    if (t.tyyp === 'Ost' && t.kuupaev instanceof Date && PF_paev_(t.kuupaev) > piir) (ostud[t.ticker] = ostud[t.ticker] || []).push(t);
+  });
+  var read = (d.pos || []).filter(function (p) { return p.v > 0; }).map(function (p) { return { p: p, eur: PF_kvNadalEur_(p, ostud[p.t]), ost: !!ostud[p.t] }; });
+  read.forEach(function (r) {
+    var g = r.p.g || 'Muu', x = gr[g] = gr[g] || { n: g, v: 0, eur: 0, alus: 0, read: [] };
+    x.v += r.p.v; tot += r.p.v; x.read.push(r);
+    if (r.eur !== null) { x.eur += r.eur; x.alus += r.p.v - r.eur; }
+  });
+  Object.keys(sihid).forEach(function (g) { if (!gr[g] && sihid[g] > 0) gr[g] = { n: g, v: 0, eur: 0, alus: 0, read: [] }; });
+  var uus = {};
+  read.filter(function (r) { return r.eur !== null && PF_kvOnAktsia_(r.p); }).sort(function (a, b) { return Math.abs(b.eur) - Math.abs(a.eur); })
+    .slice(0, PF_KV.nadalUudiseidKontol).forEach(function (r) { uus[r.p.t] = uudis(r.p); });
+
+  var td = function (x, stiil, span) { return '<td' + (span ? ' colspan="' + span + '"' : '') + ' style="padding:6px 4px;' + stiil + '">' + x + '</td>'; };
+  var P = 'text-align:right;white-space:nowrap;vertical-align:top;', J = 'border-top:1px solid #eee;', G = 'background:#eef2f8;border-top:2px solid #c9d4e5;';
+  var lyh = function (t, m) { t = String(t || ''); return t.length > m ? t.slice(0, m - 1).trim() + '…' : t; };
+  var html = '<h3 style="margin:26px 0 2px;font-size:18px">' + PF_kvEsc_(k.nimi) + '</h3><div style="margin:0 0 8px;color:#555">' + PF_kvNr_(d.kokku.vaartus, 0) + ' €' +
+    (periood ? ' · nädal ' + PF_kvVarv_(periood.pr, '<b>' + PF_kvPr_(periood.pr) + '</b> (' + PF_kvEur_(periood.eur) + ')') : '') + '</div>' +
+    '<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;font-size:13px"><tr style="color:#777;font-size:12px">' +
+    td('', '') + td('Väärtus', P) + td('Nädal', P) + td('Nädal €', P) + '</tr>';
+  Object.keys(gr).map(function (g) { return gr[g]; }).sort(function (a, b) { return b.v - a.v; }).forEach(function (x) {
+    var osa = tot > 0 ? x.v / tot : 0, pr = x.alus > 0 ? x.eur / x.alus : null;
+    html += '<tr>' + td('<b>' + PF_kvEsc_(x.n) + '</b><br><span style="color:#666;font-size:11px">' + PF_kvNr_(osa * 100, 0) + '%' + (sihid[x.n] > 0 ? ' · siht ' + PF_kvNr_(sihid[x.n] * 100, 0) + '%' : '') + '</span>', G) +
+      td('<b>' + PF_kvNr_(x.v, 0) + ' €</b>', P + G) + td(pr !== null ? '<b>' + PF_kvVarv_(pr, PF_kvPr_(pr)) + '</b>' : '–', P + G) + td(pr !== null ? '<b>' + PF_kvVarv_(x.eur, PF_kvEur_(x.eur)) + '</b>' : '–', P + G) + '</tr>';
+    x.read.sort(function (a, b) { return b.p.v - a.p.v; }).forEach(function (r) {
+      var p = r.p, u = uus[p.t], onPr = typeof p.nadalPr === 'number' && isFinite(p.nadalPr);
+      html += '<tr>' + td('<b>' + PF_kvEsc_(p.kuva) + '</b>' + (r.ost ? ' <span style="background:#fff3cd;color:#7a5b00;font-size:10px;padding:1px 4px;border-radius:3px">ost</span>' : '') +
+        (p.nimi && p.nimi !== p.kuva ? '<br><span style="color:#888;font-size:11px">' + PF_kvEsc_(lyh(p.nimi, 22)) + '</span>' : ''), J) +
+        td(PF_kvNr_(p.v, 0) + ' €', P + J) + td(onPr ? PF_kvVarv_(p.nadalPr, PF_kvPr_(p.nadalPr)) : '–', P + J) + td(r.eur !== null ? PF_kvVarv_(r.eur, PF_kvEur_(r.eur)) : '–', P + J) + '</tr>';
+      if (u) html += '<tr>' + td('📰 <a href="' + PF_kvEsc_(u.link) + '" style="color:#1a56db;text-decoration:none">' + PF_kvEsc_(lyh(u.t, 110)) + '</a> <span style="color:#888">– ' + PF_kvEsc_(u.src) + '</span>', 'padding-top:0;font-size:12px;line-height:1.35;', 4) + '</tr>';
+    });
+  });
+  if (Math.abs(d.kokku.raha || 0) >= 1) html += '<tr>' + td('<b>Vaba raha</b>', G) + td('<b>' + PF_kvNr_(d.kokku.raha, 0) + ' €</b>', P + G) + td('', G) + td('', G) + '</tr>';
+  return html + '</table>';
+}
 function PF_nadalaKokkuvote() { return PF_nadalaKokkuvote_(false); }
 function PF_nadalaKokkuvote_(sund) {
   var A = PF_kvAndmed_(); if (!A.koond) return 'Nädal: andmeid pole';
@@ -2919,13 +2967,14 @@ function PF_nadalaKokkuvote_(sund) {
   var fg = A.koond.hairekell && A.koond.hairekell.fg;
   if (fg) tRead.push(['Fear & Greed', PF_kvNr_(fg.s, 0), fg.w != null ? 'nädal tagasi ' + fg.w : '']);
   sisu += '<h3 style="margin:18px 0 4px">Turg</h3>' + PF_kvTabel_(tRead);
-  var L = PF_kvLiikujad_(A.koond.pos, function (p) { return p.nadalPr; }, 3);
-  if (L.yles.length || L.alla.length) sisu += '<h3 style="margin:18px 0 4px">Nädala liikujad</h3>' + PF_kvTabel_(
-    L.yles.map(function (p) { return ['▲ ' + PF_kvEsc_(p.kuva), PF_kvVarv_(p.nadalPr, PF_kvPr_(p.nadalPr))]; }).concat(
-    L.alla.map(function (p) { return ['▼ ' + PF_kvEsc_(p.kuva), PF_kvVarv_(p.nadalPr, PF_kvPr_(p.nadalPr))]; })));
-  A.kontod.forEach(function (k) { sisu += PF_kvSihid_(k); });
+  var vahemalu = {}, uudis = function (p) {                                        // sama aktsia mõlemal kontol: üks päring
+    if (!(p.t in vahemalu)) vahemalu[p.t] = PF_kvUudised_(PF_kvParing_(p), 7, 1)[0] || null;
+    return vahemalu[p.t];
+  };
+  A.kontod.forEach(function (k) { sisu += PF_kvKontoPlokk_(k, PF_kvPeriood_(k.d.ajalugu, piir), piir, uudis); });
+  sisu += '<p style="color:#888;font-size:12px;margin:8px 0 0">Aktsia ja grupi real on hinna muutus. Konto real on sees ka valuutakursid ja dividendid, seega ei pruugi summad täpselt klappida.</p>';
   sisu += PF_kvKalender_(A.koond, nyyd, 9);
-  sisu += PF_kvUudisteBlokk_(A.koond, 7);
+  sisu += PF_kvUudisteBlokk_(A.koond, 7, true);
   var pk = 'Nädala kokkuvõte ' + Utilities.formatDate(nyyd, PF_CFG.ajavoond, 'dd.MM');
   var r1 = PF_kvKiri_('nadal', pk, PF_kvKiriHtml_(pk, sisu));
   return 'Nädal: ' + r1;
